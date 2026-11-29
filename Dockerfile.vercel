@@ -1,0 +1,31 @@
+# CodeIgniter 4 on Vercel Container Runtime (FrankenPHP + Caddy)
+FROM dunglas/frankenphp:1-php8.4-alpine
+
+WORKDIR /app
+
+# CodeIgniter requires intl and mbstring; MySQL and image extensions support
+# the configured database and upload validation services.
+RUN install-php-extensions intl mbstring mysqli pdo_mysql gd exif zip \
+    && cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
+
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+COPY composer.json composer.lock ./
+RUN composer install --no-dev --no-interaction --no-progress --prefer-dist --optimize-autoloader
+
+COPY . .
+RUN composer dump-autoload --no-dev --no-interaction --optimize
+COPY Caddyfile /etc/caddy/Caddyfile
+
+# Vercel containers are stateless; writable runtime files belong in /tmp.
+RUN mkdir -p /tmp/ci-writable/cache /tmp/ci-writable/logs \
+    /tmp/ci-writable/session /tmp/ci-writable/debugbar \
+    /tmp/ci-writable/uploads /app/public/uploads \
+    && chown -R www-data:www-data /tmp/ci-writable /app/writable /app/public/uploads \
+    && chmod -R 775 /tmp/ci-writable /app/writable /app/public/uploads
+
+ENV CI_ENVIRONMENT=production \
+    CI_WRITABLE_PATH=/tmp/ci-writable \
+    PORT=80
+
+EXPOSE 80
+CMD ["frankenphp", "run", "--config", "/etc/caddy/Caddyfile"]
